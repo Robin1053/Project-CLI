@@ -48,6 +48,19 @@ const STACKS: Stack[] = [
     label: "Python Package (eigenes Template)",
     template: "python",
   },
+  {
+    id: "react-native-expo",
+    label: "React Native App (Expo, TypeScript)",
+    command: (name) => ({
+      file: "npx",
+      args: ["create-expo-app@latest", name, "--template", "typescript"],
+    }),
+  },
+  {
+    id: "cuda-cpp",
+    label: "CUDA C++ Project (eigenes Template)",
+    template: "cuda-cpp",
+  },
   // TODO: hier deine weiteren Stacks eintragen
 ];
 
