@@ -30,7 +30,7 @@ const STACKS: Stack[] = [
     label: "Next.js (TypeScript, App Router)",
     command: (name) => ({
       file: "npx",
-      args: ["create-next-app@latest", name, "--ts", "--app", "--yes"],
+      args: ["--yes", "create-next-app@latest", name, "--ts", "--app", "--yes"],
     }),
   },
   {
@@ -53,7 +53,9 @@ const STACKS: Stack[] = [
     label: "React Native App (Expo, TypeScript)",
     command: (name) => ({
       file: "npx",
-      args: ["create-expo-app@latest", name, "--template", "typescript"],
+      // "blank-typescript", nicht "typescript": create-expo-app nimmt jedes
+      // npm-Paket als Template -> "typescript" lädt den TS-Compiler selbst.
+      args: ["--yes", "create-expo-app@latest", name, "--template", "blank-typescript"],
     }),
   },
   {
@@ -473,9 +475,18 @@ async function run(nameArg: string | undefined, opts: { private?: boolean }) {
 
   const s = p.spinner();
 
-  s.start("Grundgerüst wird angelegt");
-  await scaffold(stack, targetDir, name);
-  s.stop("Grundgerüst steht");
+  if (stack.command) {
+    // Kein Spinner bei externen Generatoren: die laufen mit stdio "inherit"
+    // und schreiben (bzw. fragen) selbst ins Terminal — ein Spinner würde
+    // ihre Ausgabe und Prompts ständig überschreiben.
+    p.log.step("Grundgerüst wird angelegt");
+    await scaffold(stack, targetDir, name);
+    p.log.success("Grundgerüst steht");
+  } else {
+    s.start("Grundgerüst wird angelegt");
+    await scaffold(stack, targetDir, name);
+    s.stop("Grundgerüst steht");
+  }
 
   s.start("Git wird initialisiert");
   await initGit(targetDir);
