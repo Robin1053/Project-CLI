@@ -79,6 +79,9 @@ Token scopes: Gitea needs `write:repository`. GitHub needs "Administration" (wri
 - No shell strings: `fs.rm({ recursive: true })` instead of `rm -rf`; `execa` with an argument array instead of a composed command string.
 - Use `execa`, not `child_process.spawn` — on Windows, `npx` resolves to `npx.cmd`, which bare `spawn` fails to find (`ENOENT`).
 - Subprocesses need `stdio: "inherit"`, otherwise an interactive generator like `create-next-app` prompts into nowhere and the program hangs.
+- **No spinner while an external generator runs** (`run()` uses `p.log.step` for `command` stacks instead). The spinner redraws its line constantly and overwrites whatever the generator prints — including npx's "Ok to proceed? (y)" install prompt, which made the Expo stack look like a silent hang. Generator commands also pass `--yes` to `npx` itself (before the package name) so that prompt doesn't appear at all.
+- **`create-expo-app --template` accepts any npm package name.** `--template typescript` silently scaffolds the TypeScript *compiler* package, not an Expo app — use `blank-typescript`.
+- Interactive end-to-end tests that drive the CLI over a stdin **pipe** can't cover `command` stacks on Windows: the spawned `npx` blocks at startup on the inherited pipe the parent is still reading from (no npm log is even written). In a real terminal (console stdin) this doesn't happen; `scripts/ci-smoke-test.mjs` only covers template stacks for that reason.
 
 ## Known gaps / planned work
 
