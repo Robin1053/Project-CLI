@@ -76,8 +76,14 @@ const STACKS: Stack[] = [
 //    kann Parameter Properties nicht umschreiben.
 // ---------------------------------------------------------------------------
 
+// Basic-Auth für den ersten Push: Benutzername + Token als Passwort.
+// Funktioniert bei GitHub und Gitea gleich.
+type PushAuth = { username: string; token: string };
+
+type CreatedRepo = { cloneUrl: string; auth: PushAuth };
+
 interface RemoteProvider {
-  createRepo(name: string, isPrivate: boolean): Promise<string>; // gibt Clone-URL zurück
+  createRepo(name: string, isPrivate: boolean): Promise<CreatedRepo>;
 }
 
 class GiteaProvider implements RemoteProvider {
@@ -89,7 +95,7 @@ class GiteaProvider implements RemoteProvider {
     this.token = token;
   }
 
-  async createRepo(name: string, isPrivate: boolean): Promise<string> {
+  async createRepo(name: string, isPrivate: boolean): Promise<CreatedRepo> {
     const res = await fetch(`${this.baseUrl}/api/v1/user/repos`, {
       method: "POST",
       headers: {
@@ -105,8 +111,14 @@ class GiteaProvider implements RemoteProvider {
       throw new Error(`Repo "${name}" existiert bereits.`);
     if (!res.ok) throw new Error(`Gitea ${res.status}: ${await res.text()}`);
 
-    const repo = (await res.json()) as { clone_url: string };
-    return repo.clone_url;
+    const repo = (await res.json()) as {
+      clone_url: string;
+      owner: { login: string };
+    };
+    return {
+      cloneUrl: repo.clone_url,
+      auth: { username: repo.owner.login, token: this.token },
+    };
   }
 }
 
@@ -117,7 +129,7 @@ class GitHubProvider implements RemoteProvider {
     this.token = token;
   }
 
-  async createRepo(name: string, isPrivate: boolean): Promise<string> {
+  async createRepo(name: string, isPrivate: boolean): Promise<CreatedRepo> {
     const res = await fetch("https://api.github.com/user/repos", {
       method: "POST",
       headers: {
@@ -136,7 +148,11 @@ class GitHubProvider implements RemoteProvider {
     if (!res.ok) throw new Error(`GitHub ${res.status}: ${await res.text()}`);
 
     const repo = (await res.json()) as { clone_url: string };
-    return repo.clone_url;
+    // GitHub ignoriert den Benutzernamen bei Token-Auth, "x-access-token" ist üblich
+    return {
+      cloneUrl: repo.clone_url,
+      auth: { username: "x-access-token", token: this.token },
+    };
   }
 }
 
@@ -340,6 +356,37 @@ async function initGit(targetDir: string) {
   await git.commit("chore: initial scaffold");
 }
 
+// Erster Push mit dem Token, das schon für die Repo-Anlage benutzt wurde.
+// Der Auth-Header geht nur per GIT_CONFIG_*-Umgebungsvariablen an genau
+// diesen einen git-Aufruf: landet weder in .git/config noch in der
+// Kommandozeile (Prozessliste). credential.helper wird geleert, damit keine
+// gespeicherten (evtl. veralteten) Zugangsdaten dazwischenfunken, und
+// GIT_TERMINAL_PROMPT=0 lässt git bei Fehlern abbrechen statt unsichtbar
+// hinter dem Spinner nach Benutzername/Passwort zu fragen.
+// execa statt simple-git: simple-git (v4) blockiert GIT_*-Variablen bewusst.
+async function pushWithToken(targetDir: string, auth: PushAuth) {
+  const basic = Buffer.from(`${auth.username}:${auth.token}`).toString("base64");
+  const result = await execa("git", ["push", "-u", "origin", "HEAD"], {
+    cwd: targetDir,
+    reject: false,
+    env: {
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+      GIT_CONFIG_KEY_1: "credential.helper",
+      GIT_CONFIG_VALUE_1: "",
+    },
+  });
+  if (result.exitCode !== 0) {
+    // "could not read Username ... terminal prompts disabled" heißt hier:
+    // der Server hat den Token abgelehnt
+    throw new Error(
+      `Push fehlgeschlagen — Token abgelehnt oder ohne Schreibrecht aufs Repo?\n${result.stderr}`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 3b. PlatformIO-Helfer (build/upload/add-board)
 //     Ersatz für das commands.sh-Script aus dem esp32-Template-Vorbild:
@@ -501,11 +548,10 @@ async function run(nameArg: string | undefined, opts: { private?: boolean }) {
         : new GitHubProvider(await resolveGitHubToken());
 
     s.start("Remote wird angelegt");
-    const cloneUrl = await provider.createRepo(name, opts.private ?? false);
+    const { cloneUrl, auth } = await provider.createRepo(name, opts.private ?? false);
 
-    const git = simpleGit(targetDir);
-    await git.addRemote("origin", cloneUrl);
-    await git.push(["-u", "origin", "HEAD"]);
+    await simpleGit(targetDir).addRemote("origin", cloneUrl);
+    await pushWithToken(targetDir, auth);
 
     s.stop(`Gepusht nach ${cloneUrl}`);
   }
